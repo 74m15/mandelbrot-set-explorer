@@ -527,14 +527,44 @@ async function saveToPictures() {
     }
     saving = true; setSaveBusy(true);
     const blob = await imageBlob();
-    const user = await puter.auth.getUser();
     const name = fileName();
-    await puter.fs.write(`/${user.username}/Pictures/${name}`, blob, { createMissingParents: true });
-    toast('circle-check', `Saved to Pictures/${name}`, 3500);
+    try {
+      const user = await puter.auth.getUser();
+      await puter.fs.write(`/${user.username}/Pictures/${name}`, blob, { createMissingParents: true });
+      toast('circle-check', `Saved to Pictures/${name}`, 3500);
+    } catch (err) {
+      console.warn('Saving to Pictures failed, asking for a location', err);
+      toast('folder-open', 'Couldn’t save to Pictures — choose where to save', 3000);
+      await saveWithPicker(blob, name);
+    }
   } catch (err) {
     console.warn(err);
-    toast('circle-alert', 'Could not save: ' + (err?.message || err?.error?.message || 'unknown error'), 4000);
+    toast('circle-alert', 'Could not save: ' + errMsg(err), 4000);
   } finally { saving = false; setSaveBusy(false); }
+}
+
+const errMsg = err => err?.message || err?.error?.message || (typeof err === 'string' ? err : 'unknown error');
+
+// Fallback: let the user pick the location in their Puter file system.
+async function saveWithPicker(blob, name) {
+  let item = null, picked = false;
+  if (puter.ui?.showSaveFilePicker) {
+    try {
+      item = await puter.ui.showSaveFilePicker(blob, name);
+      picked = true;
+    } catch (e) { console.warn('Save picker failed', e); }
+  }
+  if (!picked && puter.ui?.showDirectoryPicker) {
+    const dir = await puter.ui.showDirectoryPicker();
+    const folder = Array.isArray(dir) ? dir[0] : dir;
+    if (!folder?.path) { toast('circle-x', 'Save cancelled'); return; }
+    item = await puter.fs.write(`${folder.path}/${name}`, blob, { dedupeName: true });
+    picked = true;
+  }
+  if (!picked) throw new Error('No folder picker available');
+  if (!item) { toast('circle-x', 'Save cancelled'); return; }
+  const where = item.path || item.name || name;
+  toast('circle-check', `Saved to ${where}`, 3500);
 }
 function setSaveBusy(b) {
   $('btnSave').disabled = b;
